@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Forward Rules</title>
+  <script type="text/javascript" src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div>
+        <h1>Auto Forward Rules</h1>
+        <p class="subtitle">Subject match होने पर Email Text और Recipient अपने-आप भरें</p>
+      </div>
+    </header>
+
+    <!-- Current Email Context Banner -->
+    <section id="contextBanner" class="banner hidden">
+      <div class="banner-info">
+        <span id="contextModeBadge" class="badge">Email</span>
+        <div id="contextSubject" class="banner-subject"></div>
+      </div>
+      <div id="contextActions" class="banner-actions"></div>
+    </section>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Add / Edit Rule Form -->
+    <section class="card">
+      <h2 id="formTitle">Add New Rule</h2>
+      <form id="ruleForm">
+        <input type="hidden" id="editingRuleId" value="" />
+
+        <div class="field">
+          <label for="matchSubject">1. Specific Subject Name (जो हमेशा रहेगा) *</label>
+          <div class="row-inline">
+            <input type="text" id="matchSubject" placeholder="e.g. Weekly Invoice, ShotGrid Report" required />
+            <select id="matchType" title="Match Type">
+              <option value="contains">Contains</option>
+              <option value="exact">Exact</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="recipients">2. Recipient(s) Email *</label>
+          <input type="text" id="recipients" placeholder="e.g. accounts@company.com, lead@company.com" required />
+          <small class="hint">एक से ज़्यादा email के लिए comma (,) लगाएँ</small>
+        </div>
+
+        <div class="field">
+          <label for="emailText">3. Email Text</label>
+          <textarea id="emailText" rows="4" placeholder="Forward करते समय जो message ऊपर लिखना है..."></textarea>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" id="saveBtn" class="btn btn-primary">Save Rule</button>
+          <button type="button" id="cancelEditBtn" class="btn btn-secondary hidden">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Saved Rules List -->
+    <section class="card">
+      <div class="list-header">
+        <h2>Saved Rules (<span id="ruleCount">0</span>)</h2>
+        <input type="search" id="searchRules" class="search-input" placeholder="Search rules..." />
+      </div>
+      <div id="rulesList" class="rules-list"></div>
+    </section>
+
+    <footer class="footer">
+      <button type="button" id="exportBtn" class="btn-link">Export Backup</button>
+      <span>•</span>
+      <label class="btn-link" for="importFile">Import Backup</label>
+      <input type="file" id="importFile" accept=".json" class="hidden" />
+    </footer>
+  </div>
+
+  <script type="text/javascript" src="taskpane.js"></script>
+</body>
+</html>
