@@ -5,7 +5,7 @@
            xmlns:mailappor="http://schemas.microsoft.com/office/mailappversionoverrides/1.0"
            xsi:type="MailApp">
   <Id>7e4c9a12-3b8f-4d21-9e6a-1f5c8d7b2a04</Id>
-  <Version>1.0.0.0</Version>
+  <Version>1.0.0.1</Version>
   <ProviderName>AutoForward Rules</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Auto Forward Rules"/>
@@ -110,6 +110,7 @@
             </ExtensionPoint>
           </DesktopFormFactor>
 
+          <!-- Mobile uses the read-message task pane only. Automatic compose events are omitted because sideloaded event add-ins can destabilize Outlook mobile and require an administrator deployment. -->
           <MobileFormFactor>
             <FunctionFile resid="WebViewRuntime.Url"/>
             <ExtensionPoint xsi:type="MobileMessageReadCommandSurface">
@@ -133,12 +134,6 @@
                   </Action>
                 </Control>
               </Group>
-            </ExtensionPoint>
-            <ExtensionPoint xsi:type="LaunchEvent">
-              <LaunchEvents>
-                <LaunchEvent Type="OnNewMessageCompose" FunctionName="onNewMessageComposeHandler"/>
-              </LaunchEvents>
-              <SourceLocation resid="WebViewRuntime.Url"/>
             </ExtensionPoint>
           </MobileFormFactor>
         </Host>
