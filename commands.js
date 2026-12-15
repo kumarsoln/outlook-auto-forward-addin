@@ -93,6 +93,290 @@ function isViacomForwardRule(rule) {
   return /following\s+shots\s+uploaded\s+for\s+review\s*:/i.test(rule.emailText);
 }
 
+function isCo3DynamicTemplateRule(rule) {
+  if (!rule) return false;
+  const matchSubj = (rule.matchSubject || "").toLowerCase();
+  const hasCo3Subject = matchSubj.includes("submitting package to co3 tor | mechanical s4");
+  const hasPlaceholders = /\{\{(PACKAGE_NAME|SHOT_COUNT|SHOT_LIST)\}\}/i.test(rule.emailText || "");
+  return hasCo3Subject || hasPlaceholders;
+}
+
+function extractPackageNameFromSubject(subject) {
+  const str = (subject || "").trim();
+  const lastColon = str.lastIndexOf(":");
+  if (lastColon === -1) return "";
+  return str.slice(lastColon + 1).trim();
+}
+
+function decodeBase64Utf8(base64Str) {
+  const binary = atob((base64Str || "").replace(/\s+/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  if (typeof TextDecoder !== "undefined") {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+function parseCsvRows(csvText) {
+  const text = (csvText || "").replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        row.push(field);
+        field = "";
+      } else if (ch === "\r") {
+        if (text[i + 1] === "\n") i++;
+        row.push(field);
+        if (row.some((c) => c.trim() !== "")) rows.push(row);
+        row = [];
+        field = "";
+      } else if (ch === "\n") {
+        row.push(field);
+        if (row.some((c) => c.trim() !== "")) rows.push(row);
+        row = [];
+        field = "";
+      } else {
+        field += ch;
+      }
+    }
+  }
+  row.push(field);
+  if (row.some((c) => c.trim() !== "")) rows.push(row);
+  return rows;
+}
+
+function findShotColumnIndex(headerRow) {
+  if (!Array.isArray(headerRow)) return -1;
+  const exactTargets = new Set([
+    "shot",
+    "shot no",
+    "shot num",
+    "shot number",
+    "shot name",
+    "shot id",
+    "shot code",
+    "shotno",
+    "shotnumber",
+    "shotname",
+    "shotid",
+    "shotcode"
+  ]);
+
+  const normalized = headerRow.map((cell) =>
+    (cell || "")
+      .replace(/\uFEFF/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+  );
+
+  for (let i = 0; i < normalized.length; i++) {
+    if (exactTargets.has(normalized[i])) return i;
+  }
+
+  for (let i = 0; i < headerRow.length; i++) {
+    const raw = (headerRow[i] || "").trim().toLowerCase();
+    const norm = normalized[i];
+    if (!norm) continue;
+    if (/(count|status|note|notes|comment|desc|description|type|date|frame|length|duration)\b/.test(norm)) {
+      continue;
+    }
+    if (/shot\s*#/.test(raw) || /\bshot\b/.test(norm)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function extractShotsFromCsvText(csvText) {
+  const rows = parseCsvRows(csvText);
+  if (rows.length === 0) {
+    return { error: "The attached CSV file is empty." };
+  }
+
+  let headerRowIdx = -1;
+  let shotColIdx = -1;
+  const maxHeaderScan = Math.min(rows.length, 5);
+  for (let r = 0; r < maxHeaderScan; r++) {
+    const idx = findShotColumnIndex(rows[r]);
+    if (idx !== -1) {
+      headerRowIdx = r;
+      shotColIdx = idx;
+      break;
+    }
+  }
+
+  if (shotColIdx === -1) {
+    return { error: "No shot-number column found in the attached CSV file." };
+  }
+
+  const shots = [];
+  const seen = new Set();
+  for (let r = headerRowIdx + 1; r < rows.length; r++) {
+    const val = (rows[r][shotColIdx] || "").trim();
+    if (!val) continue;
+    if (!seen.has(val)) {
+      seen.add(val);
+      shots.push(val);
+    }
+  }
+
+  if (shots.length === 0) {
+    return { error: "No shot numbers found in the attached CSV file." };
+  }
+
+  return { shots };
+}
+
+function getItemAttachmentsAsync(item) {
+  return new Promise((resolve) => {
+    if (item && typeof item.getAttachmentsAsync === "function") {
+      item.getAttachmentsAsync((res) => {
+        if (res.status === Office.AsyncResultStatus.Succeeded) {
+          resolve({ attachments: Array.isArray(res.value) ? res.value : [] });
+        } else {
+          resolve({ error: "Could not inspect attachments on this email." });
+        }
+      });
+    } else if (item && Array.isArray(item.attachments)) {
+      resolve({ attachments: item.attachments });
+    } else {
+      resolve({ error: "Attachment API is unavailable in this Outlook view." });
+    }
+  });
+}
+
+function getAttachmentContentTextAsync(item, attachment) {
+  return new Promise((resolve) => {
+    if (!item || typeof item.getAttachmentContentAsync !== "function") {
+      resolve({ error: `Cannot read attached CSV file (${attachment.name || "CSV"}).` });
+      return;
+    }
+    item.getAttachmentContentAsync(attachment.id, (res) => {
+      if (res.status !== Office.AsyncResultStatus.Succeeded || !res.value) {
+        resolve({ error: `Could not read attached CSV file (${attachment.name || "CSV"}).` });
+        return;
+      }
+      try {
+        const fmt = String(res.value.format || "").toLowerCase();
+        const content = res.value.content;
+        if (fmt === "base64") {
+          resolve({ text: decodeBase64Utf8(content) });
+        } else if (typeof content === "string") {
+          resolve({ text: content });
+        } else {
+          resolve({ error: `Unsupported format for attached CSV file (${attachment.name || "CSV"}).` });
+        }
+      } catch (e) {
+        resolve({ error: `Failed to decode attached CSV file (${attachment.name || "CSV"}).` });
+      }
+    });
+  });
+}
+
+async function readCsvShotsFromItem(item) {
+  const attRes = await getItemAttachmentsAsync(item);
+  if (attRes.error) return { error: attRes.error };
+
+  const fileAttachments = attRes.attachments.filter((att) => {
+    if (!att || att.isInline) return false;
+    const type = String(att.attachmentType || "file").toLowerCase();
+    return type === "file";
+  });
+
+  const csvAtt = fileAttachments.find((att) => {
+    const name = (att.name || "").trim();
+    const contentType = att.contentType || "";
+    return /\.csv$/i.test(name) || /csv/i.test(contentType);
+  });
+
+  if (!csvAtt) {
+    return { error: "No CSV file is attached to this forwarded email." };
+  }
+
+  const contentRes = await getAttachmentContentTextAsync(item, csvAtt);
+  if (contentRes.error) return { error: contentRes.error };
+
+  return extractShotsFromCsvText(contentRes.text);
+}
+
+function buildCo3HtmlBody(templateText, packageName, shots) {
+  const escapedTemplate = escapeHtml((templateText || "").replace(/\r\n/g, "\n"));
+  const pkgHtml = `<strong>${escapeHtml(packageName || "")}</strong>`;
+  const countHtml = escapeHtml(String(shots.length));
+  const listHtml = shots.map((s) => escapeHtml(s)).join("\n");
+
+  const rendered = escapedTemplate
+    .replace(/\{\{PACKAGE_NAME\}\}/gi, () => pkgHtml)
+    .replace(/\{\{SHOT_COUNT\}\}/gi, () => countHtml)
+    .replace(/\{\{SHOT_LIST\}\}/gi, () => listHtml)
+    .replace(/\r?\n/g, "<br>");
+
+  return (
+    `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.5;">` +
+    rendered +
+    `</div><br>`
+  );
+}
+
+function showComposeNotification(item, message, isError) {
+  return new Promise((resolve) => {
+    if (!item || !item.notificationMessages || typeof item.notificationMessages.replaceAsync !== "function") {
+      resolve();
+      return;
+    }
+    const msgType = isError
+      ? Office.MailboxEnums.ItemNotificationMessageType.ErrorMessage
+      : Office.MailboxEnums.ItemNotificationMessageType.InformationalMessage;
+    item.notificationMessages.replaceAsync(
+      "co3DynamicTemplateStatus",
+      {
+        type: msgType,
+        message: String(message || "").slice(0, 150),
+        persistent: true
+      },
+      () => resolve()
+    );
+  });
+}
+
+function clearComposeNotification(item) {
+  return new Promise((resolve) => {
+    if (!item || !item.notificationMessages || typeof item.notificationMessages.removeAsync !== "function") {
+      resolve();
+      return;
+    }
+    item.notificationMessages.removeAsync("co3DynamicTemplateStatus", () => resolve());
+  });
+}
+
 function decodeHtmlEntities(str) {
   if (!str) return "";
   const named = {
@@ -191,7 +475,7 @@ function getItemBodyHtml(item) {
   });
 }
 
-async function applyRuleToItem(item, rule) {
+async function applyRuleToItem(item, rule, currentSubject) {
   const tasks = [];
 
   const recipients = parseRecipients(rule.recipients);
@@ -204,22 +488,44 @@ async function applyRuleToItem(item, rule) {
   }
 
   if (rule.emailText && rule.emailText.trim() && item.body && typeof item.body.prependAsync === "function") {
-    let finalEmailText = rule.emailText;
-    if (isViacomForwardRule(rule)) {
-      const bodyData = await getItemBodyHtml(item);
-      const movShots = extractViacomMovShots(bodyData.html, bodyData.text);
-      finalEmailText = buildViacomEmailText(rule.emailText, movShots);
-    }
+    if (isCo3DynamicTemplateRule(rule)) {
+      const packageName = extractPackageNameFromSubject(currentSubject);
+      if (!packageName) {
+        await Promise.all(tasks);
+        await showComposeNotification(item, "Could not extract package name from subject (missing ':' suffix).", true);
+        return;
+      }
+      const csvRes = await readCsvShotsFromItem(item);
+      if (csvRes.error) {
+        await Promise.all(tasks);
+        await showComposeNotification(item, csvRes.error, true);
+        return;
+      }
+      await clearComposeNotification(item);
+      const htmlBody = buildCo3HtmlBody(rule.emailText, packageName, csvRes.shots);
+      tasks.push(
+        new Promise((resolve) => {
+          item.body.prependAsync(htmlBody, { coercionType: Office.CoercionType.Html }, () => resolve());
+        })
+      );
+    } else {
+      let finalEmailText = rule.emailText;
+      if (isViacomForwardRule(rule)) {
+        const bodyData = await getItemBodyHtml(item);
+        const movShots = extractViacomMovShots(bodyData.html, bodyData.text);
+        finalEmailText = buildViacomEmailText(rule.emailText, movShots);
+      }
 
-    const htmlBody =
-      `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.5;">` +
-      escapeHtml(finalEmailText).replace(/\r?\n/g, "<br>") +
-      `</div><br>`;
-    tasks.push(
-      new Promise((resolve) => {
-        item.body.prependAsync(htmlBody, { coercionType: Office.CoercionType.Html }, () => resolve());
-      })
-    );
+      const htmlBody =
+        `<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.5;">` +
+        escapeHtml(finalEmailText).replace(/\r?\n/g, "<br>") +
+        `</div><br>`;
+      tasks.push(
+        new Promise((resolve) => {
+          item.body.prependAsync(htmlBody, { coercionType: Office.CoercionType.Html }, () => resolve());
+        })
+      );
+    }
   }
 
   return Promise.all(tasks);
@@ -268,7 +574,7 @@ function onNewMessageComposeHandler(event) {
           return;
         }
 
-        await applyRuleToItem(item, matchedRule);
+        await applyRuleToItem(item, matchedRule, currentSubject);
       } catch (err) {
         // ignore and complete
       } finally {
