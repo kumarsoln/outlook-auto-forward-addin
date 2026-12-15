@@ -5,6 +5,7 @@ const STORAGE_KEY = "autoForwardRules";
 Office.onReady(() => {
   if (Office.actions && typeof Office.actions.associate === "function") {
     Office.actions.associate("onNewMessageComposeHandler", onNewMessageComposeHandler);
+    Office.actions.associate("onMessageAttachmentsChangedHandler", onMessageAttachmentsChangedHandler);
   }
 });
 
@@ -569,6 +570,97 @@ function onNewMessageComposeHandler(event) {
         const rules = getRules();
         const matchedRule = findMatchingRule(currentSubject, rules);
         if (!matchedRule) {
+          clearTimeout(timeoutId);
+          safeComplete();
+          return;
+        }
+
+        await applyRuleToItem(item, matchedRule, currentSubject);
+      } catch (err) {
+        // ignore and complete
+      } finally {
+        clearTimeout(timeoutId);
+        safeComplete();
+      }
+    });
+  } catch (e) {
+    clearTimeout(timeoutId);
+    safeComplete();
+  }
+}
+
+
+function hasCo3TemplateAlreadyApplied(bodyData, packageName) {
+  if (!packageName) return false;
+  const text = (bodyData && (bodyData.text || htmlToSearchableText(bodyData.html))) || "";
+  const topPortion = text.split(/\bFrom:/i)[0] || "";
+  return topPortion.includes(packageName);
+}
+
+function onMessageAttachmentsChangedHandler(event) {
+  const safeComplete = () => {
+    try {
+      event.completed();
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const timeoutId = setTimeout(safeComplete, 4500);
+
+  try {
+    const status = String((event && event.attachmentStatus) || "").toLowerCase();
+    if (status && status !== "added") {
+      clearTimeout(timeoutId);
+      safeComplete();
+      return;
+    }
+
+    const details = event && event.attachmentDetails;
+    if (details) {
+      const name = String(details.name || "").trim();
+      const contentType = String(details.contentType || "");
+      if (name && !/\.csv$/i.test(name) && !/csv/i.test(contentType)) {
+        clearTimeout(timeoutId);
+        safeComplete();
+        return;
+      }
+    }
+
+    const item = Office.context && Office.context.mailbox && Office.context.mailbox.item;
+    if (!item || !item.subject || typeof item.subject.getAsync !== "function") {
+      clearTimeout(timeoutId);
+      safeComplete();
+      return;
+    }
+
+    item.subject.getAsync(async (subjectResult) => {
+      try {
+        if (subjectResult.status !== Office.AsyncResultStatus.Succeeded) {
+          clearTimeout(timeoutId);
+          safeComplete();
+          return;
+        }
+
+        const currentSubject = subjectResult.value || "";
+        const isForward = await checkIsForward(item, currentSubject);
+        if (!isForward) {
+          clearTimeout(timeoutId);
+          safeComplete();
+          return;
+        }
+
+        const rules = getRules();
+        const matchedRule = findMatchingRule(currentSubject, rules);
+        if (!matchedRule || !isCo3DynamicTemplateRule(matchedRule)) {
+          clearTimeout(timeoutId);
+          safeComplete();
+          return;
+        }
+
+        const packageName = extractPackageNameFromSubject(currentSubject);
+        const bodyData = await getItemBodyHtml(item);
+        if (hasCo3TemplateAlreadyApplied(bodyData, packageName)) {
           clearTimeout(timeoutId);
           safeComplete();
           return;
