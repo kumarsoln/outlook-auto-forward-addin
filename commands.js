@@ -679,6 +679,60 @@ function hasCo3TemplateAlreadyApplied(bodyData, packageName) {
   return topPortion.includes(packageName);
 }
 
+
+function loadLocalSubmissionAutoDraft() {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(null);
+  }
+  if (typeof window.abvProcessAttachmentAutoDraft === "function") {
+    return Promise.resolve(window.abvProcessAttachmentAutoDraft);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (fn) => {
+      if (settled) return;
+      settled = true;
+      resolve(fn || null);
+    };
+    const timer = setTimeout(() => done(null), 2500);
+    try {
+      const existing = document.getElementById("abv-local-auto-draft-script");
+      if (existing) existing.remove();
+      const s = document.createElement("script");
+      s.id = "abv-local-auto-draft-script";
+      s.type = "text/javascript";
+      s.async = true;
+      s.src = "https://localhost:8445/src/js/abv-auto-draft.js?t=" + Date.now();
+      s.onload = () => {
+        clearTimeout(timer);
+        done(typeof window.abvProcessAttachmentAutoDraft === "function" ? window.abvProcessAttachmentAutoDraft : null);
+      };
+      s.onerror = () => {
+        clearTimeout(timer);
+        done(null);
+      };
+      (document.head || document.documentElement).appendChild(s);
+    } catch (e) {
+      clearTimeout(timer);
+      done(null);
+    }
+  });
+}
+
+async function tryLocalSubmissionAutoDraft(item, event, currentSubject) {
+  try {
+    if (/^(fw|fwd|re)\s*:/i.test(String(currentSubject || "").trim())) {
+      return;
+    }
+    const handler = await loadLocalSubmissionAutoDraft();
+    if (typeof handler === "function") {
+      await handler(item, event);
+    }
+  } catch (e) {
+    // Ignore when local helper is unavailable
+  }
+}
+
 function onMessageAttachmentsChangedHandler(event) {
   const safeComplete = () => {
     try {
@@ -735,6 +789,7 @@ function onMessageAttachmentsChangedHandler(event) {
         const rules = getRules();
         const matchedRule = findMatchingRule(currentSubject, rules);
         if (!matchedRule || !isCo3DynamicTemplateRule(matchedRule)) {
+          await tryLocalSubmissionAutoDraft(item, event, currentSubject);
           clearTimeout(timeoutId);
           safeComplete();
           return;
