@@ -742,7 +742,7 @@ function onMessageAttachmentsChangedHandler(event) {
     }
   };
 
-  const timeoutId = setTimeout(safeComplete, 4500);
+  const timeoutId = setTimeout(safeComplete, 12000);
 
   try {
     const status = String((event && event.attachmentStatus) || "").toLowerCase();
@@ -781,6 +781,7 @@ function onMessageAttachmentsChangedHandler(event) {
         const currentSubject = subjectResult.value || "";
         const isForward = await checkIsForward(item, currentSubject);
         if (!isForward) {
+          await tryLocalSubmissionAutoDraft(item, event, currentSubject);
           clearTimeout(timeoutId);
           safeComplete();
           return;
