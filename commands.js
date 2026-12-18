@@ -624,7 +624,7 @@ function onNewMessageComposeHandler(event) {
     }
   };
 
-  const timeoutId = setTimeout(safeComplete, 4500);
+  const timeoutId = setTimeout(safeComplete, 12000);
 
   try {
     const item = Office.context && Office.context.mailbox && Office.context.mailbox.item;
@@ -756,7 +756,7 @@ function onMessageAttachmentsChangedHandler(event) {
     if (details) {
       const name = String(details.name || "").trim();
       const contentType = String(details.contentType || "");
-      if (name && !/\.csv$/i.test(name) && !/csv/i.test(contentType)) {
+      if (name && !/\.(csv|xlsx|xls)$/i.test(name) && !/(csv|excel|spreadsheet)/i.test(contentType)) {
         clearTimeout(timeoutId);
         safeComplete();
         return;
