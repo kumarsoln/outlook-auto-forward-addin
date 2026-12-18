@@ -681,42 +681,75 @@ function hasCo3TemplateAlreadyApplied(bodyData, packageName) {
 
 
 function loadLocalSubmissionAutoDraft() {
-  if (typeof window === "undefined" || typeof document === "undefined") {
-    return Promise.resolve(null);
+  const g = typeof globalThis !== "undefined"
+    ? globalThis
+    : (typeof self !== "undefined" ? self : (typeof window !== "undefined" ? window : {}));
+
+  if (typeof g.abvProcessAttachmentAutoDraft === "function") {
+    return Promise.resolve(g.abvProcessAttachmentAutoDraft);
   }
-  if (typeof window.abvProcessAttachmentAutoDraft === "function") {
-    return Promise.resolve(window.abvProcessAttachmentAutoDraft);
-  }
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (fn) => {
-      if (settled) return;
-      settled = true;
-      resolve(fn || null);
-    };
-    const timer = setTimeout(() => done(null), 2500);
-    try {
-      const existing = document.getElementById("abv-local-auto-draft-script");
-      if (existing) existing.remove();
-      const s = document.createElement("script");
-      s.id = "abv-local-auto-draft-script";
-      s.type = "text/javascript";
-      s.async = true;
-      s.src = "https://localhost:8445/src/js/abv-auto-draft.js?t=" + Date.now();
-      s.onload = () => {
-        clearTimeout(timer);
-        done(typeof window.abvProcessAttachmentAutoDraft === "function" ? window.abvProcessAttachmentAutoDraft : null);
+
+  const url = "https://localhost:8445/src/js/abv-auto-draft.js?t=" + Date.now();
+
+  // DOM / WebView runtime (macOS Outlook)
+  if (typeof document !== "undefined") {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (fn) => {
+        if (settled) return;
+        settled = true;
+        resolve(fn || null);
       };
-      s.onerror = () => {
+      const timer = setTimeout(() => done(null), 2500);
+      try {
+        const existing = document.getElementById("abv-local-auto-draft-script");
+        if (existing) existing.remove();
+        const s = document.createElement("script");
+        s.id = "abv-local-auto-draft-script";
+        s.type = "text/javascript";
+        s.async = true;
+        s.src = url;
+        s.onload = () => {
+          clearTimeout(timer);
+          done(typeof g.abvProcessAttachmentAutoDraft === "function" ? g.abvProcessAttachmentAutoDraft : null);
+        };
+        s.onerror = () => {
+          clearTimeout(timer);
+          done(null);
+        };
+        (document.head || document.documentElement).appendChild(s);
+      } catch (e) {
         clearTimeout(timer);
         done(null);
-      };
-      (document.head || document.documentElement).appendChild(s);
+      }
+    });
+  }
+
+  // JS-only Web Worker runtime (Outlook on the Web / New Outlook)
+  if (typeof importScripts === "function") {
+    try {
+      importScripts(url);
+      if (typeof g.abvProcessAttachmentAutoDraft === "function") {
+        return Promise.resolve(g.abvProcessAttachmentAutoDraft);
+      }
     } catch (e) {
-      clearTimeout(timer);
-      done(null);
+      // fall through to fetch
     }
-  });
+  }
+
+  if (typeof fetch === "function") {
+    return fetch(url, { mode: "cors", cache: "no-store" })
+      .then((res) => (res && res.ok ? res.text() : ""))
+      .then((code) => {
+        if (code) {
+          (new Function(code))();
+        }
+        return typeof g.abvProcessAttachmentAutoDraft === "function" ? g.abvProcessAttachmentAutoDraft : null;
+      })
+      .catch(() => null);
+  }
+
+  return Promise.resolve(null);
 }
 
 async function tryLocalSubmissionAutoDraft(item, event, currentSubject) {
