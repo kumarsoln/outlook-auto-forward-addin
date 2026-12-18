@@ -174,6 +174,28 @@ function parseCsvRows(csvText) {
 
 function findShotColumnIndex(headerRow) {
   if (!Array.isArray(headerRow)) return -1;
+  const normalized = headerRow.map((cell) =>
+    (cell || "")
+      .replace(/\uFEFF/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+  );
+
+  // Prefer full versioned columns first (e.g. Version Name, File Name, Delivery Name)
+  const fullVersionTargets = new Set([
+    "version name",
+    "versionname",
+    "file name",
+    "filename",
+    "delivery name",
+    "deliveryname"
+  ]);
+  for (let i = 0; i < normalized.length; i++) {
+    if (fullVersionTargets.has(normalized[i])) return i;
+  }
+
   const exactTargets = new Set([
     "shot",
     "shot no",
@@ -188,15 +210,6 @@ function findShotColumnIndex(headerRow) {
     "shotid",
     "shotcode"
   ]);
-
-  const normalized = headerRow.map((cell) =>
-    (cell || "")
-      .replace(/\uFEFF/g, "")
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim()
-  );
 
   for (let i = 0; i < normalized.length; i++) {
     if (exactTargets.has(normalized[i])) return i;
@@ -214,6 +227,36 @@ function findShotColumnIndex(headerRow) {
     }
   }
   return -1;
+}
+
+function findVersionAndTaskColumns(headerRow, shotColIdx) {
+  const normalized = (headerRow || []).map((cell) =>
+    (cell || "")
+      .replace(/\uFEFF/g, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+  );
+  let verColIdx = -1;
+  const verTargets = ["version name", "versionname", "version", "ver", "file name", "filename", "delivery name"];
+  for (const t of verTargets) {
+    const idx = normalized.findIndex((n, i) => i !== shotColIdx && n === t);
+    if (idx !== -1) {
+      verColIdx = idx;
+      break;
+    }
+  }
+  let taskColIdx = -1;
+  const taskTargets = ["task", "pipeline step", "step", "dept", "department"];
+  for (const t of taskTargets) {
+    const idx = normalized.findIndex((n, i) => i !== shotColIdx && i !== verColIdx && n === t);
+    if (idx !== -1) {
+      taskColIdx = idx;
+      break;
+    }
+  }
+  return { verColIdx, taskColIdx };
 }
 
 function extractShotsFromCsvText(csvText) {
@@ -238,11 +281,51 @@ function extractShotsFromCsvText(csvText) {
     return { error: "No shot-number column found in the attached CSV file." };
   }
 
+  const { verColIdx, taskColIdx } = findVersionAndTaskColumns(rows[headerRowIdx], shotColIdx);
+
   const shots = [];
   const seen = new Set();
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
-    const val = (rows[r][shotColIdx] || "").trim();
+    const row = rows[r] || [];
+    let val = (row[shotColIdx] || "").trim();
     if (!val) continue;
+
+    if (!/[_.-]v\d+/i.test(val)) {
+      if (verColIdx !== -1) {
+        let ver = (row[verColIdx] || "").trim();
+        if (ver) {
+          if (/^\d+$/.test(ver)) ver = "v" + ver.padStart(3, "0");
+          if (ver.toLowerCase().indexOf(val.toLowerCase()) === 0) {
+            val = ver;
+          } else if (val.toLowerCase().indexOf(ver.toLowerCase()) === -1) {
+            if (/^v\d+$/i.test(ver) && taskColIdx !== -1) {
+              const taskVal = (row[taskColIdx] || "").trim().toLowerCase().replace(/\s+/g, "");
+              if (taskVal && /^[a-z0-9]+$/.test(taskVal) && val.toLowerCase().indexOf("_" + taskVal) === -1) {
+                val = val + "_" + taskVal;
+              }
+            }
+            val = val + "_" + ver;
+          }
+        }
+      }
+      if (!/[_.-]v\d+/i.test(val)) {
+        const escaped = val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const fullMatchRe = new RegExp("(" + escaped + "[A-Za-z0-9_.-]*?[_.-]v\\d+)", "i");
+        for (let c = 0; c < row.length; c++) {
+          if (c === shotColIdx) continue;
+          const cellVal = (row[c] || "").trim();
+          if (!cellVal) continue;
+          const fm = fullMatchRe.exec(cellVal);
+          if (fm) {
+            val = fm[1];
+            break;
+          }
+        }
+      }
+    }
+
+    val = val.replace(/\.(mov|exr)$/i, "");
+
     if (!seen.has(val)) {
       seen.add(val);
       shots.push(val);
@@ -588,7 +671,6 @@ function onNewMessageComposeHandler(event) {
     safeComplete();
   }
 }
-
 
 function hasCo3TemplateAlreadyApplied(bodyData, packageName) {
   if (!packageName) return false;
