@@ -655,8 +655,14 @@ function onNewMessageComposeHandler(event) {
     }
   };
 
-  const mobile = isMobileOutlook();
-  const timeoutId = setTimeout(safeComplete, mobile ? 4500 : 12000);
+  // Outlook Mobile (iOS/Android) crashes natively when LaunchEvent calls compose APIs
+  // like item.to.setAsync / item.body.prependAsync / attachment reads. Exit immediately on mobile.
+  if (isMobileOutlook()) {
+    safeComplete();
+    return;
+  }
+
+  const timeoutId = setTimeout(safeComplete, 12000);
 
   try {
     const item = Office.context && Office.context.mailbox && Office.context.mailbox.item;
@@ -687,22 +693,6 @@ function onNewMessageComposeHandler(event) {
         if (!matchedRule) {
           clearTimeout(timeoutId);
           safeComplete();
-          return;
-        }
-
-        if (mobile) {
-          // Outlook Mobile (iOS/Android) does not support body.prependAsync or attachment reads
-          // in LaunchEvent; safely fill only the To recipients.
-          const recipients = parseRecipients(matchedRule.recipients);
-          if (recipients.length > 0 && item.to && typeof item.to.setAsync === "function") {
-            await new Promise((resolve) => {
-              try {
-                item.to.setAsync(recipients, () => resolve());
-              } catch (e) {
-                resolve();
-              }
-            });
-          }
           return;
         }
 
