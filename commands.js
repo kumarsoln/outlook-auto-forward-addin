@@ -9,6 +9,30 @@ Office.onReady(() => {
   }
 });
 
+function isMobileOutlook() {
+  try {
+    if (typeof Office !== "undefined" && Office.context) {
+      if (
+        Office.PlatformType &&
+        (Office.context.platform === Office.PlatformType.iOS ||
+          Office.context.platform === Office.PlatformType.Android)
+      ) {
+        return true;
+      }
+      const diag = Office.context.diagnostics;
+      if (diag && /iOS|Android/i.test(String(diag.platform || ""))) {
+        return true;
+      }
+    }
+  } catch (e) {}
+  try {
+    if (typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || "")) {
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 function getRules() {
   try {
     if (Office.context && Office.context.roamingSettings) {
@@ -439,15 +463,19 @@ function showComposeNotification(item, message, isError) {
     const msgType = isError
       ? Office.MailboxEnums.ItemNotificationMessageType.ErrorMessage
       : Office.MailboxEnums.ItemNotificationMessageType.InformationalMessage;
-    item.notificationMessages.replaceAsync(
-      "co3DynamicTemplateStatus",
-      {
+    try {
+      const payload = {
         type: msgType,
-        message: String(message || "").slice(0, 150),
-        persistent: true
-      },
-      () => resolve()
-    );
+        message: String(message || "").slice(0, 150)
+      };
+      if (!isError) {
+        payload.icon = "Icon.16x16";
+        payload.persistent = false;
+      }
+      item.notificationMessages.replaceAsync("co3DynamicTemplateStatus", payload, () => resolve());
+    } catch (e) {
+      resolve();
+    }
   });
 }
 
@@ -616,13 +644,23 @@ async function applyRuleToItem(item, rule, currentSubject) {
 }
 
 function onNewMessageComposeHandler(event) {
+  let done = false;
   const safeComplete = () => {
+    if (done) return;
+    done = true;
     try {
       event.completed();
     } catch (e) {
       // ignore
     }
   };
+
+  // Outlook Mobile (iOS/Android) does not support body.prependAsync / attachment reads in LaunchEvent
+  // and can crash natively when compose LaunchEvents call unsupported APIs.
+  if (isMobileOutlook()) {
+    safeComplete();
+    return;
+  }
 
   const timeoutId = setTimeout(safeComplete, 12000);
 
@@ -767,13 +805,21 @@ async function tryLocalSubmissionAutoDraft(item, event, currentSubject) {
 }
 
 function onMessageAttachmentsChangedHandler(event) {
+  let done = false;
   const safeComplete = () => {
+    if (done) return;
+    done = true;
     try {
       event.completed();
     } catch (e) {
       // ignore
     }
   };
+
+  if (isMobileOutlook()) {
+    safeComplete();
+    return;
+  }
 
   const timeoutId = setTimeout(safeComplete, 12000);
 
